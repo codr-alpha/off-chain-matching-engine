@@ -15,13 +15,17 @@ This project is an MVP-level sequencer built as a portfolio demonstration of mod
 Users
  │  (signed orders)
  ▼
- API Layer → Signature Verification → Risk Checks → Engine Channel
+ API Layer → Signature Verification → Risk Checks
+ │
+ ├─► Append to DB Write-Ahead Log (WAL)
  ▼
  Matching Engine (single-threaded)
  ├─ In-memory Order Book
  ├─ In-memory Balances & Nonces
- ├─ Trade Execution (resting order price)
- └─ Emits balance & trade updates
+ ├─ Trade Execution
+ └─ Emits events via Go Channels
+    ├─► WebSocket Broadcaster
+    └─► State Updater
 
 Background Jobs:
  ├─ Periodic DB snapshots (balances, nonces, trades)
@@ -37,6 +41,7 @@ Background Jobs:
 ---
 ## Features (MVP)
 ### Matching Engine
+- Real-time Market Data: Broadcasts L2 order book updates and executed trades via WebSockets.
 - Single-threaded deterministic loop
 - Order book stored fully in-memory
 - Simple price-time priority
@@ -49,27 +54,22 @@ Background Jobs:
 - Off-chain ECDSA signatures (Ethereum style)
 - Server verifies signature before accepting order
 - Nonce validation
-### Merkle Tree Commitments
-- Periodically build a Merkle tree from current balances
-- Store Merkle root in the database
-- Clients can verify their balances using Merkle proofs
-### Durability
-- PostgreSQL stores:
-  - balance snapshots
-  - executed trades
-  - last processed nonce per user
-  - Merkle roots
-### Crash Recovery
-At startup:
-- Load latest balance + nonce snapshot from DB
-- Rebuild empty in-memory order book
-- Users can resubmit unfilled orders
+### Sparse Merkle Tree (SMT) Commitments
+- Maintains a Sparse Merkle Tree mapping User Addresses to Balance Hashes.
+- Allows $O(\\log N)$ state updates without rebuilding the entire tree.
+- Store Merkle root in the database.
+- Clients can verify their exact balances cryptographically using Merkle proofs.
+### Durability & Crash Recovery
+- **Write-Ahead Log (WAL):** All cryptographically verified orders are appended to a DB-backed WAL before engine processing.
+- **Snapshots:** PostgreSQL periodically stores state snapshots (balances, nonces, and the `last_processed_sequence_number`).
+- **Recovery:** On startup, the engine loads the latest state snapshot from PostgreSQL, then replays the WAL sequentially to perfectly reconstruct the in-memory order book. No limit orders are lost during a crash.
 ---
 ## Tech Stack
-- Go — backend and matching engine
-- PostgreSQL — durable state
-- ECDSA / secp256k1 — signing & verification
-- Custom Merkle tree implementation
+- Go — backend and single-threaded matching engine
+- PostgreSQL — WAL and durable state snapshots
+- `go-ethereum/crypto` — secp256k1 ECDSA signing & verification (Ethereum standard)
+- `gorilla/websocket` — real-time L2 market data streaming
+- Custom Sparse Merkle Tree (SMT) implementation
 - REST API — order submission and state queries
 - Docker / Docker Compose — local deployment
 ---
